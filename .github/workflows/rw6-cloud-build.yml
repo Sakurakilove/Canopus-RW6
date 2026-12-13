@@ -1,0 +1,47 @@
+name: RW6 official Canopus package
+
+on:
+  push:
+    branches: [rw6-cloud-build]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-rw6:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y clang lld llvm zip
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv8m.main-none-eabi
+      - name: Build official RW6 target
+        run: CANOPUS_PROD_TARGETS=redmi-watch-6-3.100.043 sh scripts/build_prod_all.sh
+      - name: Package official RW6 installer directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/canopus-rw6"
+          mkdir -p "$out"
+          cp -a watchfaces/canopus-installer-prod/redmi-watch "$out/"
+          (
+            cd "$out"
+            zip -qr "$RUNNER_TEMP/Canopus-RW6-3.100.043.zip" redmi-watch
+          )
+          sha256sum "$RUNNER_TEMP/Canopus-RW6-3.100.043.zip" > "$RUNNER_TEMP/Canopus-RW6-3.100.043.zip.sha256"
+          mkdir -p out
+          cp "$RUNNER_TEMP/Canopus-RW6-3.100.043.zip" out/
+          cp "$RUNNER_TEMP/Canopus-RW6-3.100.043.zip.sha256" out/
+          cp watchfaces/canopus-installer-prod/redmi-watch/canopus_supervisor-redmi-watch-6-3.100.043.bin out/
+          sha256sum out/canopus_supervisor-redmi-watch-6-3.100.043.bin > out/canopus_supervisor-redmi-watch-6-3.100.043.bin.sha256
+      - name: Upload RW6 package and supervisor
+        uses: actions/upload-artifact@v4
+        with:
+          name: Canopus-RW6-3.100.043-${{ github.sha }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
