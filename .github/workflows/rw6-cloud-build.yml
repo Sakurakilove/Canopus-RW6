@@ -25,6 +25,26 @@ jobs:
           set -euo pipefail
           python3 - <<'PYCODE'
           from pathlib import Path
+          p = Path("tools/canopus-core/src/target_config.rs")
+          source = p.read_text()
+          replacements = {
+              "        if complete {\n            self.emit(&mut out, if custom { FW_9 } else { FW_10 }, false);":
+                  "        if complete || self.static_test() {\n            self.emit(&mut out, if custom { FW_9 } else { FW_10 }, false);",
+              "        if complete && custom {\n            if self.pack.target_id == \"redmi-watch-6-3.100.043\" {":
+                  "        if (complete || self.static_test()) && custom {\n            if self.pack.target_id == \"redmi-watch-6-3.100.043\" {",
+              "        if complete {\n            out.push_str(\n                \"#define CANOPUS_SUP_UNREGISTER_DRIVER(path) canopus_fw_unregister_driver(path)\",":
+                  "        if complete || self.static_test() {\n            out.push_str(\n                \"#define CANOPUS_SUP_UNREGISTER_DRIVER(path) canopus_fw_unregister_driver(path)\",",
+          }
+          for old, new in replacements.items():
+              if old not in source:
+                  raise SystemExit(f"expected static-test codegen anchor missing: {old[:80]!r}")
+              source = source.replace(old, new, 1)
+          p.write_text(source)
+          PYCODE
+          cargo build -q -p canopus-cli
+          target/debug/canopus target generate redmi-watch-6-3.100.043 --targets-dir targets
+          python3 - <<'PYCODE'
+          from pathlib import Path
           p = Path("scripts/build_canopus_supervisor.sh")
           source = p.read_text()
           guarded = '''if [ "$PROD_FAMILY" != xiaomi-band-11 ] && ! grep -q '^#define CANOPUS_SUP_PLATFORM_COMPLETE 1$' "$TARGET_CONFIG"; then
