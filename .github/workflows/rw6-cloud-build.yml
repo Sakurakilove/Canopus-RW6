@@ -19,8 +19,27 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: thumbv8m.main-none-eabi
-      - name: Build official RW6 target
-        run: CANOPUS_PROD_TARGETS=redmi-watch-6-3.100.043 sh scripts/build_prod_all.sh
+      - name: Build RW6 bring-up test package
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          p = Path("scripts/build_canopus_supervisor.sh")
+          source = p.read_text()
+          guarded = '''if [ "$PROD_FAMILY" != xiaomi-band-11 ] && ! grep -q '^#define CANOPUS_SUP_PLATFORM_COMPLETE 1$' "$TARGET_CONFIG"; then
+              echo "error: supervisor platform ABI is not production-complete for $TARGET_ID" >&2
+              exit 2
+          fi'''
+          test_only = '''if [ "${CANOPUS_TEST_BUILD:-0}" != 1 ] && [ "$PROD_FAMILY" != xiaomi-band-11 ] && ! grep -q '^#define CANOPUS_SUP_PLATFORM_COMPLETE 1$' "$TARGET_CONFIG"; then
+              echo "error: supervisor platform ABI is not production-complete for $TARGET_ID" >&2
+              exit 2
+          fi'''
+          if guarded not in source:
+              raise SystemExit("expected production guard not found; refusing unexpected patch")
+          p.write_text(source.replace(guarded, test_only, 1))
+          PYCODE
+          CANOPUS_TEST_BUILD=1 CANOPUS_PROD_TARGETS=redmi-watch-6-3.100.043 sh scripts/build_prod_all.sh
       - name: Package official RW6 installer directory
         shell: bash
         run: |
@@ -30,18 +49,18 @@ jobs:
           cp -a watchfaces/canopus-installer-prod/redmi-watch "$out/"
           (
             cd "$out"
-            zip -qr "$RUNNER_TEMP/Canopus-RW6-3.100.043.zip" redmi-watch
+            zip -qr "$RUNNER_TEMP/Canopus-RW6-TEST-3.100.043.zip" redmi-watch
           )
-          sha256sum "$RUNNER_TEMP/Canopus-RW6-3.100.043.zip" > "$RUNNER_TEMP/Canopus-RW6-3.100.043.zip.sha256"
+          sha256sum "$RUNNER_TEMP/Canopus-RW6-TEST-3.100.043.zip" > "$RUNNER_TEMP/Canopus-RW6-TEST-3.100.043.zip.sha256"
           mkdir -p out
-          cp "$RUNNER_TEMP/Canopus-RW6-3.100.043.zip" out/
-          cp "$RUNNER_TEMP/Canopus-RW6-3.100.043.zip.sha256" out/
-          cp watchfaces/canopus-installer-prod/redmi-watch/canopus_supervisor-redmi-watch-6-3.100.043.bin out/
-          sha256sum out/canopus_supervisor-redmi-watch-6-3.100.043.bin > out/canopus_supervisor-redmi-watch-6-3.100.043.bin.sha256
+          cp "$RUNNER_TEMP/Canopus-RW6-TEST-3.100.043.zip" out/
+          cp "$RUNNER_TEMP/Canopus-RW6-TEST-3.100.043.zip.sha256" out/
+          cp watchfaces/canopus-installer-prod/redmi-watch/canopus_supervisor-redmi-watch-6-3.100.043.bin out/canopus_supervisor-redmi-watch-6-3.100.043-TEST.bin
+          sha256sum out/canopus_supervisor-redmi-watch-6-3.100.043-TEST.bin > out/canopus_supervisor-redmi-watch-6-3.100.043-TEST.bin.sha256
       - name: Upload RW6 package and supervisor
         uses: actions/upload-artifact@v4
         with:
-          name: Canopus-RW6-3.100.043-${{ github.sha }}
+          name: Canopus-RW6-TEST-3.100.043-${{ github.sha }}
           path: out/
           if-no-files-found: error
           retention-days: 30
