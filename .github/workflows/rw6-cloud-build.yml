@@ -2,7 +2,7 @@ name: RW6 official Canopus package
 
 on:
   push:
-    branches: [rw6-cloud-build]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
