@@ -1,0 +1,77 @@
+name: Astrolink RW6 device test build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Canopus-Private
+      - uses: actions/checkout@v4
+        with:
+          repository: leset0ng/astrolink
+          path: Astrolink
+      - name: Install native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv8m.main-none-eabi
+      - name: Generate test ABI and build module
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd Canopus-Private
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("tools/canopus-core/src/target_config.rs")
+          source = p.read_text()
+          replacements = {
+              "        if complete {\n            self.emit(&mut out, if custom { FW_9 } else { FW_10 }, false);":
+                  "        if complete || self.static_test() {\n            self.emit(&mut out, if custom { FW_9 } else { FW_10 }, false);",
+              "        if complete && custom {\n            if self.pack.target_id == \"redmi-watch-6-3.100.043\" {":
+                  "        if (complete || self.static_test()) && custom {\n            if self.pack.target_id == \"redmi-watch-6-3.100.043\" {",
+          }
+          for old, new in replacements.items():
+              if old not in source:
+                  raise SystemExit("static-test ABI generation anchor missing")
+              source = source.replace(old, new, 1)
+          old = '        if complete {\n            out.push_str(\n                "#define CANOPUS_SUP_UNREGISTER_DRIVER'
+          new = '        if complete || self.static_test() {\n            out.push_str(\n                "#define CANOPUS_SUP_UNREGISTER_DRIVER'
+          if old not in source:
+              raise SystemExit("static-test unregister anchor missing")
+          p.write_text(source.replace(old, new, 1))
+          PY
+          cargo build -q -p canopus-cli
+          target/debug/canopus target generate redmi-watch-6-3.100.043 --targets-dir targets
+          cd ../Astrolink
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("Canopus.toml")
+          source = p.read_text()
+          start = source.index('include = [')
+          end = source.index(']', start)
+          source = source[:start] + 'include = ["redmi-watch-6-3.100.043"]' + source[end + 1:]
+          source = source.replace('pub const SUPPORTED: bool = false;', 'pub const SUPPORTED: bool = true;', 1)
+          p.write_text(source)
+          PY
+          export CANOPUS_ROOT="$GITHUB_WORKSPACE/Canopus-Private"
+          "$CANOPUS_ROOT/target/debug/canopus" build --manifest Canopus.toml --target redmi-watch-6-3.100.043
+          "$CANOPUS_ROOT/target/debug/canopus" package --manifest Canopus.toml --output "$GITHUB_WORKSPACE/astrolink-rw6-3.100.043.canopus"
+          "$CANOPUS_ROOT/target/debug/canopus" package verify "$GITHUB_WORKSPACE/astrolink-rw6-3.100.043.canopus"
+          sha256sum "$GITHUB_WORKSPACE/astrolink-rw6-3.100.043.canopus" > "$GITHUB_WORKSPACE/astrolink-rw6-3.100.043.canopus.sha256"
+          printf '%s\n' 'Astrolink Redmi Watch 6 firmware 3.100.043 device-test build.' 'The P65 ABI is statically recovered; physical-device validation is pending. SUPPORTED is enabled in this build for owner testing.' > "$GITHUB_WORKSPACE/README-RW6-TEST.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: astrolink-rw6-3.100.043-${{ github.sha }}
+          path: |
+            astrolink-rw6-3.100.043.canopus
+            astrolink-rw6-3.100.043.canopus.sha256
+            README-RW6-TEST.txt
+          if-no-files-found: error
+          retention-days: 30
